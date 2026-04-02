@@ -26,7 +26,7 @@ setup:
 
 	// Load source pointer (NEED)
 	MOVD plaintxt_ptr+56(FP), R4
- 
+
 	// Load source data length (NEED)
 	MOVD plaintxt_len+40(FP), R5
 
@@ -40,5 +40,14 @@ km_loop:
 	// Loop until all data processed (R5 = 0)
 	// KM instruction updates R2, R4, R5 automatically
 	CMPBNE R5, $0, km_loop
+
+	RET
+
+// func pccComputeXtsParameter(functionCode int, PB []byte)
+TEXT ·pccComputeXtsParameter(SB), NOSPLIT, $0-32
+	MOVD functionCode+0(FP), R0
+	MOVD param_block+8(FP), R1
+
+	WORD $0xB92C0000
 
 	RET
