@@ -8,7 +8,7 @@ TEXT ·km(SB), NOSPLIT, $0-88
 	MOVD functionCode+0(FP), R0
 
 	// Load encrypt flag and set modifier bit if decrypting
-	MOVBZ modiferBit+80(FP), R6
+	MOVBZ modifierBit+80(FP), R6
 	CMPBEQ R6, $0, decrypt
 	JMP setup
 
@@ -39,5 +39,14 @@ km_loop:
 	// Loop until all data processed (R5 = 0)
 	// KM instruction updates R2, R4, R5 automatically
 	CMPBNE R5, $0, km_loop
+
+	RET
+
+// func pcc(functionCode int, PB []byte)
+TEXT ·pcc(SB), NOSPLIT, $0-32
+	MOVD functionCode+0(FP), R0
+	MOVD param_block+8(FP), R1
+
+	WORD $0xB92C0000
 
 	RET
