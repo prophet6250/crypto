@@ -104,7 +104,7 @@ func TestShorterCiphertext(t *testing.T) {
 	}
 }
 
-func BenchmarkXTS(b *testing.B) {
+func BenchmarkXTS128(b *testing.B) {
 	b.ReportAllocs()
 	c, err := NewCipher(aes.NewCipher, make([]byte, 32))
 	if err != nil {
@@ -120,19 +120,20 @@ func BenchmarkXTS(b *testing.B) {
 	}
 }
 
-func BenchmarkXTSAll(b *testing.B) {
+func BenchmarkXTS256(b *testing.B) {
 	b.ReportAllocs()
-	for i, test := range xtsTestVectors {
-		c, err := NewCipher(aes.NewCipher, fromHex(test.key))
-		if err != nil {
-			b.Errorf("#%d: failed to create cipher: %s", i, err)
-			continue
-		}
-		plaintext := fromHex(test.plaintext)
-		ciphertext := make([]byte, len(plaintext))
-		c.Encrypt(ciphertext, plaintext, test.sector)
+	c, err := NewCipher(aes.NewCipher, make([]byte, 64))
 
-		decrypted := make([]byte, len(ciphertext))
-		c.Decrypt(decrypted, ciphertext, test.sector)
+	if err != nil {
+		b.Fatalf("NewCipher failed: %s", err)
+	}
+
+	plaintext := make([]byte, 32)
+	encrypted := make([]byte, 48)
+	decrypted := make([]byte, 48)
+
+	for i := 0; i < b.N; i++ {
+		c.Encrypt(encrypted, plaintext, 0)
+		c.Decrypt(decrypted, encrypted[:len(plaintext)], 0)
 	}
 }

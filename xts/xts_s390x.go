@@ -23,6 +23,7 @@ const (
 	AES128KeySize      int  = 16
 	AES256KeySize      int  = 32
 	kmFullXts128PBSize int  = 64
+	kmFullXts256PBSize int  = 96
 	ENCRYPT            bool = true
 	DECRYPT            bool = false
 )
@@ -32,7 +33,7 @@ type Cipher struct {
 
 	functionCode int
 	keyLength    int
-	kmFullXtsPB  [96]byte
+	keyBytes     [64]byte
 }
 
 var hasFullXTS = cpu.S390X.HasFullXTS
@@ -43,18 +44,18 @@ func kmFullXts(functionCode int, PB, dst, src []byte, modifierBit bool)
 func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cipher, err error) {
 	c = &Cipher{}
 
-	if c.k1, err = cipherFunc(key[:len(key)/2]); err != nil {
+	c.keyLength = len(key) / 2
+	if c.k1, err = cipherFunc(key[:c.keyLength]); err != nil {
 		return nil, err
 	}
 
-	c.k2, err = cipherFunc(key[len(key)/2:])
+	c.k2, err = cipherFunc(key[c.keyLength:])
 
 	if c.k1.BlockSize() != blockSize {
 		err = errors.New("xts: cipher does not have a block size of 16")
 	}
 
-	// TODO: use len(key) as c.keyLength as whole key is copied into KM-FULL-XTS instruction
-	c.keyLength = len(key) / 2
+	copy(c.keyBytes[:], key)
 
 	switch c.keyLength {
 	case AES128KeySize:
@@ -64,10 +65,6 @@ func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cip
 	default:
 		err = errors.New("xts: invalid key size")
 	}
-
-	// Copy both keys to km-full-xts parameter block
-	copy(c.kmFullXtsPB[:c.keyLength], key[:c.keyLength])
-	copy(c.kmFullXtsPB[c.keyLength:c.keyLength*2], key[c.keyLength:])
 
 	return c, err
 }
@@ -89,29 +86,35 @@ func (c *Cipher) Encrypt(ciphertext, plaintext []byte, sectorNum uint64) {
 		panic("xts: invalid buffer overlap")
 	}
 
-	// clear out the bytes after key in the param blocks
-	clear(c.kmFullXtsPB[c.keyLength*2:])
-
 	tweak := tweakPool.Get().(*[blockSize]byte)
 	clear(tweak[:])
 
 	// initialize tweak with sector number
 	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
 
-	// copy initial tweak to km-full-xts param block
-	copy(c.kmFullXtsPB[c.keyLength*2:], tweak[:])
-
 	// set NAP field to 1
 	NAP := make([]byte, 16)
 	binary.LittleEndian.PutUint64(NAP[0:], 1)
 	binary.LittleEndian.PutUint64(NAP[8:], 0)
-	copy(c.kmFullXtsPB[c.keyLength*2+blockSize:], NAP)
 
+	var paramBlock []byte
 	if c.functionCode == kmFullXts128Code {
-		kmFullXts(kmFullXts128Code, c.kmFullXtsPB[:kmFullXts128PBSize], ciphertext, plaintext, ENCRYPT)
+		paramBlock = make([]byte, kmFullXts128PBSize)
 	} else {
-		kmFullXts(kmFullXts256Code, c.kmFullXtsPB[:], ciphertext, plaintext, ENCRYPT)
+		paramBlock = make([]byte, kmFullXts256PBSize)
 	}
+
+	// copy whole key in the param block
+	copy(paramBlock, c.keyBytes[:c.keyLength*2])
+
+	// copy tweak after key(s) in param block
+	copy(paramBlock[c.keyLength*2:], tweak[:])
+
+	// copy NAP after tweak field in param block
+	copy(paramBlock[c.keyLength*2+blockSize:], NAP)
+
+	// invoke KM-FULL-XTS
+	kmFullXts(c.functionCode, paramBlock, ciphertext, plaintext, ENCRYPT)
 
 	tweakPool.Put(tweak)
 }
@@ -133,29 +136,35 @@ func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
 		panic("xts: invalid buffer overlap")
 	}
 
-	// clear out the bytes after key in the param blocks
-	clear(c.kmFullXtsPB[c.keyLength*2:])
-
 	tweak := tweakPool.Get().(*[blockSize]byte)
 	clear(tweak[:])
 
 	// initialize tweak with sector number
 	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
 
-	// copy initial tweak to km-full-xts param block
-	copy(c.kmFullXtsPB[c.keyLength*2:], tweak[:])
-
 	// set NAP field to 1
 	NAP := make([]byte, 16)
 	binary.LittleEndian.PutUint64(NAP[0:], 1)
 	binary.LittleEndian.PutUint64(NAP[8:], 0)
-	copy(c.kmFullXtsPB[c.keyLength*2+blockSize:], NAP)
 
+	var paramBlock []byte
 	if c.functionCode == kmFullXts128Code {
-		kmFullXts(kmFullXts128Code, c.kmFullXtsPB[:kmFullXts128PBSize], plaintext, ciphertext, DECRYPT)
+		paramBlock = make([]byte, kmFullXts128PBSize)
 	} else {
-		kmFullXts(kmFullXts256Code, c.kmFullXtsPB[:], plaintext, ciphertext, DECRYPT)
+		paramBlock = make([]byte, kmFullXts256PBSize)
 	}
+
+	// copy whole key in the param block
+	copy(paramBlock, c.keyBytes[:c.keyLength*2])
+
+	// copy tweak after key(s) in param block
+	copy(paramBlock[c.keyLength*2:], tweak[:])
+
+	// copy NAP after tweak field in param block
+	copy(paramBlock[c.keyLength*2+blockSize:], NAP)
+
+	// invoke KM-FULL-XTS
+	kmFullXts(c.functionCode, paramBlock, plaintext, ciphertext, DECRYPT)
 
 	tweakPool.Put(tweak)
 }
