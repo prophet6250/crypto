@@ -2,9 +2,8 @@
 
 #include "textflag.h"
 
-// KM-FULL-XTS-AES (function codes 80, 82)
-// func kmFullXts(functionCode int, PB, dst, src []byte, modifierBit bool)
-TEXT ·kmFullXts(SB), NOSPLIT, $0-88
+// func km(functionCode int, PB, dst, src []byte, modifierBit bool)
+TEXT ·km(SB), NOSPLIT, $0-88
 	// Load function code into R0
 	MOVD functionCode+0(FP), R0
 
