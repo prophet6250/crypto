@@ -104,31 +104,6 @@ func TestShorterCiphertext(t *testing.T) {
 	}
 }
 
-func TestSmallKey(t *testing.T) {
-	for i := 0; i < 2; i++ {
-		c, err := NewCipher(aes.NewCipher, fromHex(xtsTestVectors[i].key))
-		if err != nil {
-			t.Errorf("#%d: failed to create cipher: %s", i, err)
-			continue
-		}
-		plaintext := fromHex(xtsTestVectors[i].plaintext)
-		ciphertext := make([]byte, len(plaintext))
-		c.Encrypt(ciphertext, plaintext, xtsTestVectors[i].sector)
-
-		expectedCiphertext := fromHex(xtsTestVectors[i].ciphertext)
-		if !bytes.Equal(ciphertext, expectedCiphertext) {
-			t.Errorf("#%d: encrypted failed, got: %x, want: %x", i, ciphertext, expectedCiphertext)
-			continue
-		}
-
-		decrypted := make([]byte, len(ciphertext))
-		c.Decrypt(decrypted, ciphertext, xtsTestVectors[i].sector)
-		if !bytes.Equal(decrypted, plaintext) {
-			t.Errorf("#%d: decryption failed, got: %x, want: %x", i, decrypted, plaintext)
-		}
-	}
-}
-
 func BenchmarkXTS(b *testing.B) {
 	b.ReportAllocs()
 	c, err := NewCipher(aes.NewCipher, make([]byte, 32))

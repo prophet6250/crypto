@@ -2,9 +2,9 @@
 
 #include "textflag.h"
 
-// KM-XTS-AES (function codes 50, 52)
-// func kmXts(functionCode int, paramBlock, dst, src []byte, modiferBit bool)
-TEXT ·kmXts(SB), NOSPLIT, $0-88
+// KM-FULL-XTS-AES (function codes 80, 82)
+// func kmFullXts(functionCode int, PB, dst, src []byte, modifierBit bool)
+TEXT ·kmFullXts(SB), NOSPLIT, $0-88
 	// Load function code into R0
 	MOVD functionCode+0(FP), R0
 
@@ -40,14 +40,5 @@ km_loop:
 	// Loop until all data processed (R5 = 0)
 	// KM instruction updates R2, R4, R5 automatically
 	CMPBNE R5, $0, km_loop
-
-	RET
-
-// func pccComputeXtsParameter(functionCode int, PB []byte)
-TEXT ·pccComputeXtsParameter(SB), NOSPLIT, $0-32
-	MOVD functionCode+0(FP), R0
-	MOVD param_block+8(FP), R1
-
-	WORD $0xB92C0000
 
 	RET
