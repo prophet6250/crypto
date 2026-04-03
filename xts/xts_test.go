@@ -119,3 +119,20 @@ func BenchmarkXTS(b *testing.B) {
 		c.Decrypt(decrypted, encrypted[:len(plaintext)], 0)
 	}
 }
+
+func BenchmarkXTSAll(b *testing.B) {
+	b.ReportAllocs()
+	for i, test := range xtsTestVectors {
+		c, err := NewCipher(aes.NewCipher, fromHex(test.key))
+		if err != nil {
+			b.Errorf("#%d: failed to create cipher: %s", i, err)
+			continue
+		}
+		plaintext := fromHex(test.plaintext)
+		ciphertext := make([]byte, len(plaintext))
+		c.Encrypt(ciphertext, plaintext, test.sector)
+
+		decrypted := make([]byte, len(ciphertext))
+		c.Decrypt(decrypted, ciphertext, test.sector)
+	}
+}
