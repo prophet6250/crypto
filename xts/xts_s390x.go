@@ -142,7 +142,7 @@ func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
 }
 
 func callKM(c *Cipher, paramBlock []byte, sectorNum uint64, dst, src []byte, modifier bool) {
-	tweak := tweakPool.Get().(*[blockSize]byte)
+	var tweak [blockSize]byte
 	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
 	clear(tweak[8:])
 
@@ -164,13 +164,16 @@ func callKM(c *Cipher, paramBlock []byte, sectorNum uint64, dst, src []byte, mod
 		copy(paramBlock, c.keyBytes[:c.keyLength])
 
 		// produce XTS parameter
-		c.k2.Encrypt(tweak[:], tweak[:])
+		// c.k2.Encrypt(tweak[:], tweak[:]) // this results in tweak escaping into heap
+		if c.functionCode == kmFullXts128Code || c.functionCode == kmXts128Code {
+			km(18, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
+		} else {
+			km(20, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
+		}
 
 		// copy tweak after key in param block
 		copy(paramBlock[c.keyLength:], tweak[:])
 	}
 
 	km(c.functionCode, paramBlock, dst, src, modifier)
-
-	tweakPool.Put(tweak)
 }
