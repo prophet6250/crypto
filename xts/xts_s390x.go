@@ -168,17 +168,14 @@ func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
 		2. 128-bit XTS Parameter
 	*/
 
-	pbKey := paramBlock[:c.keyLength]
-	pbXtsParam := paramBlock[c.keyLength : c.keyLength+blockSize]
-
 	// copy only data key (first half) to param block
-	copy(pbKey, c.keyBytes[:c.keyLength])
+	copy(paramBlock[:c.keyLength], c.keyBytes[:c.keyLength])
 
 	// produce XTS parameter
 	km(c.aesCode, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
 
 	// copy XTS param after key in param block
-	copy(pbXtsParam, tweak[:])
+	copy(paramBlock[c.keyLength:], tweak[:])
 }
 
 func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
@@ -190,17 +187,13 @@ func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
 	*/
 
 	fullKeyLength := c.keyLength * 2
-	pbKey := paramBlock[:fullKeyLength]
-	pbTweak := paramBlock[fullKeyLength : fullKeyLength+blockSize]
-	pbNAP := paramBlock[fullKeyLength+blockSize : fullKeyLength+blockSize*2]
 
 	// copy full key in the param block
-	copy(pbKey, c.keyBytes[:fullKeyLength])
+	copy(paramBlock[:fullKeyLength], c.keyBytes[:fullKeyLength])
 
-	// copy tweak after full key in param block
-	copy(pbTweak, tweak[:])
+	// copy tweak (already in LE format) after full key in param block
+	copy(paramBlock[fullKeyLength:fullKeyLength+blockSize], tweak[:])
 
-	// initialize NAP field with 1
-	clear(pbNAP)
-	binary.LittleEndian.PutUint64(pbNAP, 1)
+	// initialize NAP field with 1 (LE format)
+	binary.LittleEndian.PutUint64(paramBlock[fullKeyLength+blockSize:fullKeyLength+blockSize+16], 1)
 }
