@@ -20,6 +20,8 @@ const (
 	kmXts256Code       int  = 52
 	kmFullXts128Code   int  = 82
 	kmFullXts256Code   int  = 84
+	aes128Code         int  = 18
+	aes256Code         int  = 20
 	AES128KeySize      int  = 16
 	AES256KeySize      int  = 32
 	kmXts128PBSize     int  = 32
@@ -59,7 +61,8 @@ func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cip
 	}
 
 	if hasXTS {
-		copy(c.keyBytes[:], key)
+		copy(c.keyBytes[:c.keyLength*2], key)
+
 		switch c.keyLength {
 		case AES128KeySize:
 			c.functionCode = kmXts128Code
@@ -107,7 +110,7 @@ func (c *Cipher) Encrypt(ciphertext, plaintext []byte, sectorNum uint64) {
 		paramBlock = make([]byte, kmFullXts256PBSize)
 	}
 
-	callKM(c, paramBlock, sectorNum, ciphertext, plaintext, ENCRYPT)
+	invokeKM(c, paramBlock, sectorNum, ciphertext, plaintext, ENCRYPT)
 }
 
 func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
@@ -138,42 +141,60 @@ func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
 		paramBlock = make([]byte, kmFullXts256PBSize)
 	}
 
-	callKM(c, paramBlock, sectorNum, plaintext, ciphertext, DECRYPT)
+	invokeKM(c, paramBlock, sectorNum, plaintext, ciphertext, DECRYPT)
 }
 
-func callKM(c *Cipher, paramBlock []byte, sectorNum uint64, dst, src []byte, modifier bool) {
+func invokeKM(c *Cipher, paramBlock []byte, sectorNum uint64, dst, src []byte, modifier bool) {
 	var tweak [blockSize]byte
+	clear(tweak[:])
 	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
-	clear(tweak[8:])
 
 	if hasFullXTS {
-		// copy full key in the param block
-		copy(paramBlock, c.keyBytes[:c.keyLength*2])
-
-		// copy tweak after full key in param block
-		copy(paramBlock[c.keyLength*2:], tweak[:])
-
-		// 1. full key length
-		// 2. 128-bit tweak value
-		// 3. 128-bit NAP value
-		napOffset := c.keyLength*2 + blockSize
-		// initialize NAP field with 1
-		binary.LittleEndian.PutUint64(paramBlock[napOffset:], 1)
+		setupKmFullXtsParamBlock(c, paramBlock, tweak)
 	} else {
-		// copy only data key (first half) to param block
-		copy(paramBlock, c.keyBytes[:c.keyLength])
-
-		// produce XTS parameter
-		// c.k2.Encrypt(tweak[:], tweak[:]) // this results in tweak escaping into heap
-		if c.functionCode == kmFullXts128Code || c.functionCode == kmXts128Code {
-			km(18, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
-		} else {
-			km(20, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
-		}
-
-		// copy tweak after key in param block
-		copy(paramBlock[c.keyLength:], tweak[:])
+		setupKmXtsParamBlock(c, paramBlock, tweak)
 	}
 
 	km(c.functionCode, paramBlock, dst, src, modifier)
+}
+
+func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
+	/*
+		KM-XTS Parameter Block
+		1. 128/256-bit Data Key
+		2. 128-bit XTS Parameter
+	*/
+
+	// copy only data key (first half) to param block
+	copy(paramBlock[:c.keyLength], c.keyBytes[:c.keyLength])
+
+	// produce XTS parameter
+	if c.functionCode == kmFullXts128Code || c.functionCode == kmXts128Code {
+		km(aes128Code, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
+	} else {
+		km(aes256Code, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
+	}
+
+	// copy tweak after key in param block
+	copy(paramBlock[c.keyLength:c.keyLength+blockSize], tweak[:])
+}
+
+func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
+	fullKeyLength := c.keyLength * 2
+	/*
+		KM-FULL-XTS Parameter Block
+		1. 256/512-bit Full Key (Data + Tweak Key)
+		2. 128-bit Initial Tweak Value
+		3. 128-bit Next Alpha Power
+	*/
+
+	// copy full key in the param block
+	copy(paramBlock[:fullKeyLength], c.keyBytes[:fullKeyLength])
+
+	// copy tweak after full key in param block
+	copy(paramBlock[fullKeyLength:fullKeyLength+blockSize], tweak[:])
+
+	napOffset := fullKeyLength + blockSize
+	// initialize NAP field with 1
+	binary.LittleEndian.PutUint64(paramBlock[napOffset:], 1)
 }
