@@ -35,16 +35,17 @@ const (
 type Cipher struct {
 	k1, k2 cipher.Block
 
-	functionCode int
-	keyLength    int
-	keyBytes     [64]byte
+	xtsCode   int
+	aesCode   int
+	keyLength int
+	keyBytes  [64]byte
 }
 
 var hasXTS = cpu.S390X.HasXTS
 var hasFullXTS = cpu.S390X.HasFullXTS
 
 //go:noescape
-func km(functionCode int, PB, dst, src []byte, modifierBit bool)
+func km(xtsCode int, PB, dst, src []byte, modifierBit bool)
 
 func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cipher, err error) {
 	c = &Cipher{}
@@ -65,16 +66,18 @@ func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cip
 
 		switch c.keyLength {
 		case AES128KeySize:
-			c.functionCode = kmXts128Code
+			c.xtsCode = kmXts128Code
+			c.aesCode = aes128Code
 		case AES256KeySize:
-			c.functionCode = kmXts256Code
+			c.xtsCode = kmXts256Code
+			c.aesCode = aes256Code
 		default:
 			err = errors.New("xts: invalid key size")
 		}
 
 		if hasFullXTS {
 			// KM-FULL-XTS function codes are 82, 84 (+32 from KM-XTS function codes, i.e. 50, 52)
-			c.functionCode += 32
+			c.xtsCode += 32
 		}
 
 	}
@@ -99,7 +102,7 @@ func (c *Cipher) Encrypt(ciphertext, plaintext []byte, sectorNum uint64) {
 	}
 
 	var paramBlock []byte
-	switch c.functionCode {
+	switch c.xtsCode {
 	case kmXts128Code:
 		paramBlock = make([]byte, kmXts128PBSize)
 	case kmXts256Code:
@@ -130,7 +133,7 @@ func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
 	}
 
 	var paramBlock []byte
-	switch c.functionCode {
+	switch c.xtsCode {
 	case kmXts128Code:
 		paramBlock = make([]byte, kmXts128PBSize)
 	case kmXts256Code:
@@ -155,7 +158,7 @@ func invokeKM(c *Cipher, paramBlock []byte, sectorNum uint64, dst, src []byte, m
 		setupKmXtsParamBlock(c, paramBlock, tweak)
 	}
 
-	km(c.functionCode, paramBlock, dst, src, modifier)
+	km(c.xtsCode, paramBlock, dst, src, modifier)
 }
 
 func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
@@ -165,22 +168,20 @@ func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
 		2. 128-bit XTS Parameter
 	*/
 
+	pbKey := paramBlock[:c.keyLength]
+	pbXtsParam := paramBlock[c.keyLength : c.keyLength+blockSize]
+
 	// copy only data key (first half) to param block
-	copy(paramBlock[:c.keyLength], c.keyBytes[:c.keyLength])
+	copy(pbKey, c.keyBytes[:c.keyLength])
 
 	// produce XTS parameter
-	if c.functionCode == kmFullXts128Code || c.functionCode == kmXts128Code {
-		km(aes128Code, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
-	} else {
-		km(aes256Code, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
-	}
+	km(c.aesCode, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
 
-	// copy tweak after key in param block
-	copy(paramBlock[c.keyLength:c.keyLength+blockSize], tweak[:])
+	// copy XTS param after key in param block
+	copy(pbXtsParam, tweak[:])
 }
 
 func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
-	fullKeyLength := c.keyLength * 2
 	/*
 		KM-FULL-XTS Parameter Block
 		1. 256/512-bit Full Key (Data + Tweak Key)
@@ -188,13 +189,18 @@ func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
 		3. 128-bit Next Alpha Power
 	*/
 
+	fullKeyLength := c.keyLength * 2
+	pbKey := paramBlock[:fullKeyLength]
+	pbTweak := paramBlock[fullKeyLength : fullKeyLength+blockSize]
+	pbNAP := paramBlock[fullKeyLength+blockSize : fullKeyLength+blockSize*2]
+
 	// copy full key in the param block
-	copy(paramBlock[:fullKeyLength], c.keyBytes[:fullKeyLength])
+	copy(pbKey, c.keyBytes[:fullKeyLength])
 
 	// copy tweak after full key in param block
-	copy(paramBlock[fullKeyLength:fullKeyLength+blockSize], tweak[:])
+	copy(pbTweak, tweak[:])
 
-	napOffset := fullKeyLength + blockSize
 	// initialize NAP field with 1
-	binary.LittleEndian.PutUint64(paramBlock[napOffset:], 1)
+	clear(pbNAP)
+	binary.LittleEndian.PutUint64(pbNAP, 1)
 }
