@@ -148,20 +148,21 @@ func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
 }
 
 func invokeKM(c *Cipher, paramBlock []byte, sectorNum uint64, dst, src []byte, modifier bool) {
-	var tweak [blockSize]byte
-	clear(tweak[:])
-	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
-
 	if hasFullXTS {
-		setupKmFullXtsParamBlock(c, paramBlock, tweak)
+		setupKmFullXtsParamBlock(c, paramBlock, sectorNum)
 	} else {
-		setupKmXtsParamBlock(c, paramBlock, tweak)
+		setupKmXtsParamBlock(c, paramBlock, sectorNum)
 	}
 
 	km(c.xtsCode, paramBlock, dst, src, modifier)
+
 }
 
-func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
+func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, sectorNum uint64) {
+	tweak := tweakPool.Get().(*[blockSize]byte)
+	clear(tweak[:])
+	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
+
 	/*
 		KM-XTS Parameter Block
 		1. 128/256-bit Data Key
@@ -171,14 +172,18 @@ func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
 	// copy only data key (first half) to param block
 	copy(paramBlock[:c.keyLength], c.keyBytes[:c.keyLength])
 
-	// produce XTS parameter
-	km(c.aesCode, c.keyBytes[c.keyLength:], tweak[:], tweak[:], ENCRYPT)
+	// produce XTS parameter with tweak key (second half -> K2)
+	c.k2.Encrypt(tweak[:], tweak[:])
 
 	// copy XTS param after key in param block
 	copy(paramBlock[c.keyLength:], tweak[:])
 }
 
-func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
+func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, sectorNum uint64) {
+	var tweak [blockSize]byte
+	clear(tweak[:])
+	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
+
 	/*
 		KM-FULL-XTS Parameter Block
 		1. 256/512-bit Full Key (Data + Tweak Key)
@@ -191,9 +196,9 @@ func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, tweak [16]byte) {
 	// copy full key in the param block
 	copy(paramBlock[:fullKeyLength], c.keyBytes[:fullKeyLength])
 
-	// copy tweak (already in LE format) after full key in param block
+	// copy tweak after full key in param block
 	copy(paramBlock[fullKeyLength:fullKeyLength+blockSize], tweak[:])
 
-	// initialize NAP field with 1 (LE format)
-	binary.LittleEndian.PutUint64(paramBlock[fullKeyLength+blockSize:fullKeyLength+blockSize+16], 1)
+	// initialize NAP field with 1
+	binary.LittleEndian.PutUint64(paramBlock[fullKeyLength+blockSize:fullKeyLength+blockSize+8], 1)
 }
