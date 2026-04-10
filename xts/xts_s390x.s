@@ -2,13 +2,12 @@
 
 #include "textflag.h"
 
-// func km(functionCode int, PB, dst, src []byte, modifierBit bool)
-TEXT ·km(SB), NOSPLIT, $0-88
-	// Load function code into R0
+// func km(functionCode int, PB, dst, src *byte, lenght int, modifierBit bool)
+TEXT ·km(SB), NOSPLIT, $0-48
 	MOVD functionCode+0(FP), R0
 
-	// Load encrypt flag and set modifier bit if decrypting
-	MOVBZ modifierBit+80(FP), R6
+	// Load en/decipher flag
+	MOVBZ modifierBit+40(FP), R6
 	CMPBEQ R6, $0, decrypt
 	JMP setup
 
@@ -17,36 +16,13 @@ decrypt:
 	OR $0x80, R0
 
 setup:
-	// Load Parmeter Block (NEED)
 	MOVD param_block+8(FP), R1
-
-	// Load destination pointer (NEED)
-	MOVD ciphertxt_ptr+32(FP), R2
-
-	// Load source pointer (NEED)
-	MOVD plaintxt_ptr+56(FP), R4
-
-	// Load source data length (NEED)
-	MOVD plaintxt_len+40(FP), R5
+	MOVD ciphertxt_ptr+16(FP), R2
+	MOVD plaintxt_ptr+24(FP), R4
+	MOVD plaintxt_len+32(FP), R5
 
 km_loop:
-	// Execute KM instruction
-	// KM instruction format: KM R1, R2 where R1=first operand (dst), R2=second operand (src)
-	// R0 contains function code, R1 contains parameter block address
-	// The actual operands are in R2 (dst) and R4 (src)
-	KM R2, R4
-
-	// Loop until all data processed (R5 = 0)
-	// KM instruction updates R2, R4, R5 automatically
-	CMPBNE R5, $0, km_loop
-
-	RET
-
-// func pcc(functionCode int, PB []byte)
-TEXT ·pcc(SB), NOSPLIT, $0-32
-	MOVD functionCode+0(FP), R0
-	MOVD param_block+8(FP), R1
-
-	WORD $0xB92C0000
-
+	KM	R2, R4		// cipher message (KM)
+	BVS	km_loop		// branch back if interrupted
+	XOR	R0, R0
 	RET

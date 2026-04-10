@@ -10,6 +10,7 @@ import (
 	"crypto/cipher"
 	"encoding/binary"
 	"errors"
+	"reflect"
 
 	"golang.org/x/crypto/internal/alias"
 	"golang.org/x/sys/cpu"
@@ -43,9 +44,10 @@ type Cipher struct {
 
 var hasXTS = cpu.S390X.HasXTS
 var hasFullXTS = cpu.S390X.HasFullXTS
+var cipherFuncIsAES = false
 
 //go:noescape
-func km(xtsCode int, PB, dst, src []byte, modifierBit bool)
+func km(code int, PB, dst, src *byte, lenght int, modifierBit bool)
 
 func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cipher, err error) {
 	c = &Cipher{}
@@ -61,8 +63,11 @@ func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cip
 		err = errors.New("xts: cipher does not have a block size of 16")
 	}
 
+	cipherFuncIsAES = reflect.TypeOf(c.k2).String() == "*aes.Block" ||
+		reflect.TypeOf(c.k2).Elem().PkgPath() == "crypto/internal/fips140/aes"
+
 	if hasXTS {
-		copy(c.keyBytes[:c.keyLength*2], key)
+		copy(c.keyBytes[:len(key)], key)
 
 		switch c.keyLength {
 		case AES128KeySize:
@@ -86,7 +91,8 @@ func newBlock(cipherFunc func([]byte) (cipher.Block, error), key []byte) (c *Cip
 }
 
 func (c *Cipher) Encrypt(ciphertext, plaintext []byte, sectorNum uint64) {
-	if !hasXTS {
+	// KM-XTS instruction only works for AES cipher blocks
+	if !hasXTS || !cipherFuncIsAES {
 		encryptGeneric(c.k1, c.k2, ciphertext, plaintext, sectorNum)
 		return
 	}
@@ -117,7 +123,7 @@ func (c *Cipher) Encrypt(ciphertext, plaintext []byte, sectorNum uint64) {
 }
 
 func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
-	if !hasXTS {
+	if !hasXTS || !cipherFuncIsAES {
 		decryptGeneric(c.k1, c.k2, plaintext, ciphertext, sectorNum)
 		return
 	}
@@ -148,21 +154,20 @@ func (c *Cipher) Decrypt(plaintext, ciphertext []byte, sectorNum uint64) {
 }
 
 func invokeKM(c *Cipher, paramBlock []byte, sectorNum uint64, dst, src []byte, modifier bool) {
-	if hasFullXTS {
-		setupKmFullXtsParamBlock(c, paramBlock, sectorNum)
-	} else {
-		setupKmXtsParamBlock(c, paramBlock, sectorNum)
-	}
-
-	km(c.xtsCode, paramBlock, dst, src, modifier)
-
-}
-
-func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, sectorNum uint64) {
-	tweak := tweakPool.Get().(*[blockSize]byte)
+	var tweak [blockSize]byte
 	clear(tweak[:])
 	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
 
+	if hasFullXTS {
+		setupKmFullXtsParamBlock(c, paramBlock, tweak[:])
+	} else {
+		setupKmXtsParamBlock(c, paramBlock, tweak[:])
+	}
+
+	km(c.xtsCode, &paramBlock[0], &dst[0], &src[0], len(src), modifier)
+}
+
+func setupKmXtsParamBlock(c *Cipher, paramBlock, tweak []byte) {
 	/*
 		KM-XTS Parameter Block
 		1. 128/256-bit Data Key
@@ -172,18 +177,14 @@ func setupKmXtsParamBlock(c *Cipher, paramBlock []byte, sectorNum uint64) {
 	// copy only data key (first half) to param block
 	copy(paramBlock[:c.keyLength], c.keyBytes[:c.keyLength])
 
-	// produce XTS parameter with tweak key (second half -> K2)
-	c.k2.Encrypt(tweak[:], tweak[:])
+	// produce XTS parameter with tweak key (second half)
+	km(c.aesCode, &c.keyBytes[c.keyLength:][0], &tweak[0], &tweak[0], blockSize, ENCRYPT)
 
-	// copy XTS param after key in param block
+	// copy XTS param after data key in param block
 	copy(paramBlock[c.keyLength:], tweak[:])
 }
 
-func setupKmFullXtsParamBlock(c *Cipher, paramBlock []byte, sectorNum uint64) {
-	var tweak [blockSize]byte
-	clear(tweak[:])
-	binary.LittleEndian.PutUint64(tweak[:8], sectorNum)
-
+func setupKmFullXtsParamBlock(c *Cipher, paramBlock, tweak []byte) {
 	/*
 		KM-FULL-XTS Parameter Block
 		1. 256/512-bit Full Key (Data + Tweak Key)
